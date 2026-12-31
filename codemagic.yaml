@@ -1,4 +1,3 @@
-
 workflows:
   side-dive-unsigned:
     name: SideDive - Unsigned IPA
@@ -15,23 +14,18 @@ workflows:
         script: |
           set -euo pipefail
 
-          # Install required dependencies
           brew install xcodegen openssl@3 python@3.12
 
-          # Prefer Homebrew Python over broken pyenv Python
           PYTHON_PREFIX="$(brew --prefix python@3.12)"
           export PATH="$PYTHON_PREFIX/libexec/bin:$PYTHON_PREFIX/bin:$HOME/.cargo/bin:$PATH"
 
-          # Persist PATH for subsequent build steps
           echo "PATH=$PATH" >> "$CM_ENV"
 
-          # Verify Python SSL support
           echo "Checking Python and OpenSSL..."
           command -v python3
           python3 --version
           python3 -c "import ssl; print('OpenSSL:', ssl.OPENSSL_VERSION)"
 
-          # Install Rust
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
 
           source "$HOME/.cargo/env"
@@ -97,7 +91,21 @@ workflows:
 
           python3 Scripts/package-unsigned.py
 
-          cp .build/PhoneDive-unsigned.ipa "$CM_BUILD_DIR/SideDive-unsigned.ipa"
+          mkdir -p "$CM_BUILD_DIR/output"
+
+          cp .build/PhoneDive-unsigned.ipa "$CM_BUILD_DIR/output/Sidedive.ipa"
+
+      - name: Create ZIP package
+        script: |
+          set -euo pipefail
+
+          cd "$CM_BUILD_DIR/output"
+
+          zip -j Sidedive.zip Sidedive.ipa
+
+          echo "Final artifacts:"
+          ls -lh Sidedive.ipa Sidedive.zip
 
     artifacts:
-      - SideDive-unsigned.ipa
+      - output/Sidedive.ipa
+      - output/Sidedive.zip
