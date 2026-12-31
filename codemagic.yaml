@@ -1,54 +1,103 @@
+
 workflows:
   side-dive-unsigned:
-    name: Side Dive - Unsigned IPA
+    name: SideDive - Unsigned IPA
     max_build_duration: 120
     instance_type: mac_mini_m2
+
     environment:
       xcode: 27.3
       vars:
         RUSTUP_TOOLCHAIN: "1.95.0"
+
     scripts:
       - name: Install tools and Rust
         script: |
           set -euo pipefail
-          brew install xcodegen
+
+          # Install required dependencies
+          brew install xcodegen openssl@3 python@3.12
+
+          # Prefer Homebrew Python over broken pyenv Python
+          PYTHON_PREFIX="$(brew --prefix python@3.12)"
+          export PATH="$PYTHON_PREFIX/libexec/bin:$PYTHON_PREFIX/bin:$HOME/.cargo/bin:$PATH"
+
+          # Persist PATH for subsequent build steps
+          echo "PATH=$PATH" >> "$CM_ENV"
+
+          # Verify Python SSL support
+          echo "Checking Python and OpenSSL..."
+          command -v python3
+          python3 --version
+          python3 -c "import ssl; print('OpenSSL:', ssl.OPENSSL_VERSION)"
+
+          # Install Rust
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+
           source "$HOME/.cargo/env"
+
           rustup toolchain install 1.95.0 --profile minimal
           rustup default 1.95.0
+
           rustup target add --toolchain 1.95.0 aarch64-apple-ios aarch64-apple-ios-sim
+
           echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
-          rustc --version && cargo --version
+
+          rustc --version
+          cargo --version
+
       - name: Install and verify Metal Toolchain
         script: |
           set -euo pipefail
+
           xcodebuild -downloadComponent MetalToolchain
+
           echo 'kernel void k() {}' > /tmp/k.metal
           xcrun -sdk iphoneos metal -c /tmp/k.metal -o /tmp/k.air
+
           echo "Metal OK"
+
       - name: Get PhoneDive and apply Side Dive
         script: |
           set -euo pipefail
+
           git clone https://github.com/tamtom/phonedive.git "$CM_BUILD_DIR/upstream"
+
           git -C "$CM_BUILD_DIR/upstream" checkout --detach 8d2798acd43024428973f0808d12eea89acf6528
+
           python3 "$CM_BUILD_DIR/sidedive.py" "$CM_BUILD_DIR/upstream"
+
       - name: Build native libraries
         script: |
           set -euo pipefail
+
+          echo "Verifying Python SSL..."
+          python3 -c "import ssl; print(ssl.OPENSSL_VERSION)"
+
           cd "$CM_BUILD_DIR/upstream/ios"
+
           python3 Scripts/bootstrap.py
+
           bash Scripts/build-native.sh
+
           bash Scripts/prepare-webrtc.sh
+
       - name: Build app and package IPA
         script: |
           set -euo pipefail
+
           cd "$CM_BUILD_DIR/upstream/ios"
+
           xcodegen generate --spec project.yml
+
           xcodebuild -project PhoneDive.xcodeproj -scheme PhoneDive \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath DerivedData -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
           python3 Scripts/package-unsigned.py
+
           cp .build/PhoneDive-unsigned.ipa "$CM_BUILD_DIR/SideDive-unsigned.ipa"
+
     artifacts:
       - SideDive-unsigned.ipa
